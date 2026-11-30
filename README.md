@@ -1,8 +1,8 @@
-# DOTS replenishment pilot — synthetic CSV pack v1.0.0
+# PoC replenishment pilot — synthetic CSV pack v1.0.0
 
 NOT AN OPERATIONAL PLAN. All stock, demand, capacities, nodes, routes, distances,
 prices and emissions factors are invented. No real facility coordinates, GPS or
-source rows are included. Inspired by DOTS multimodal schema and aggregate patterns;
+source rows are included. Inspired by PoC multimodal schema and aggregate patterns;
 no calibration or validation of actual corridors, quotations or carbon factors.
 
 ## Scope
