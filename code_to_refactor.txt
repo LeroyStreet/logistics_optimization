@@ -1,0 +1,1118 @@
+git apply --check --recount pilot.patch
+
+git apply --recount pilot.patch
+
+ 
+python transforms-python/src/myproject/replenishment_pilot.py ./pilot-output
+
+ 
+cd transforms-python/src
+
+python -m pytest test/test_replenishment_pilot.py -v
+
+ 
+diff --git a/transforms-python/src/myproject/replenishment_pilot.py b/transforms-python/src/myproject/replenishment_pilot.py
+
+new file mode 100644
+
+--- /dev/null
+
++++ b/transforms-python/src/myproject/replenishment_pilot.py
+
+@@ -0,0 +1,468 @@
+
++"""Synthetic decision-support fixtures. No production data is copied or read.
+
++All rates, stock, demand, capacities and corridors below are invented test inputs.
+
++Run as a module with an output directory to write CSVs and a ZIP.
+
++"""
+
++import csv
+
++import hashlib
+
++import io
+
++import json
+
++import math
+
++from pathlib import Path
+
++import zipfile
+
++
+
++import numpy as np
+
++from scipy.optimize import Bounds, LinearConstraint, milp
+
++
+
++VERSION = "1.0.0"
+
++
+
++
+
++def make_tables():
+
++    tables = {}
+
++    tables["nodes"] = [
+
++        dict(node_id=n, node_type=typ, label=label, storage_capacity_t=cap,
+
++             geography_status="fictional_eastern_africa_archetype")
+
++        for n, typ, label, cap in [
+
++            ("S1", "supply_hub", "Synthetic eastern hub", 150),
+
++            ("S2", "supply_hub", "Synthetic southern hub", 150),
+
++            ("W1", "warehouse", "Synthetic inland warehouse", 45),
+
++            ("W2", "warehouse", "Synthetic border-dependent warehouse", 35),
+
++            ("W3", "warehouse", "Synthetic lake-region warehouse", 35),
+
++        ]
+
++    ]
+
++    tables["commodities"] = [dict(commodity_id=c, lot_size_t=5, substitutable=False,
+
++                                 temperature_control=False) for c in ["CEREAL", "PULSES"]]
+
++    stocks = {"S1": (60, 30), "S2": (40, 25), "W1": (10, 5), "W2": (15, 5), "W3": (10, 5)}
+
++    tables["initial_inventory"] = [
+
++        dict(node_id=n, commodity_id=c, quantity_t=v, min_end_stock_t=5 if n.startswith("W") else 0)
+
++        for n, amounts in stocks.items() for c, v in zip(["CEREAL", "PULSES"], amounts)
+
++    ]
+
++    tables["supply_arrivals"] = [
+
++        dict(node_id="S2", commodity_id=c, period=3, quantity_t=q)
+
++        for c, q in [("CEREAL", 20), ("PULSES", 10)]
+
++    ]
+
++    tables["demand"] = [
+
++        dict(node_id=n, commodity_id=c, period=d, quantity_t=(5 if c == "CEREAL" or d in [2, 4, 6] else 0))
+
++        for n in ["W1", "W2", "W3"] for c in ["CEREAL", "PULSES"] for d in range(1, 8)
+
++    ]
+
++    # Distances are illustrative round numbers, NOT observed OD records.
+
++    specs = [
+
++        ("S1", "W1", 600, 18, "rail", 600, 80),
+
++        ("S1", "W2", 1100, 34, "inland_waterway", 400, 100),
+
++        ("S1", "W3", 950, 28, "rail", 850, 90),
+
++        ("S2", "W1", 900, 26, "rail", 900, 80),
+
++        ("S2", "W2", 1400, 40, "inland_waterway", 700, 120),
+
++        ("S2", "W3", 700, 22, "inland_waterway", 400, 60),
+
++    ]
+
++    rates = {"road": (0.12, 0.09), "rail": (0.035, 0.025), "inland_waterway": (0.04, 0.03)}
+
++    tables["mode_assumptions"] = [
+
++        dict(mode=m, variable_usd_per_t_km=c, kgco2e_per_t_km=e,
+
++             transfer_usd_per_t=12 if m == "rail" else 10 if m == "inland_waterway" else 0,
+
++             transfer_kgco2e_per_t=2 if m != "road" else 0,
+
++             factor_status="synthetic_not_validated_not_for_carbon_reporting")
+
++        for m, (c, e) in rates.items()
+
++    ]
+
++    routes, legs, usage = [], [], []
+
++    for origin, dest, road_km, road_h, mode, modal_km, access_km in specs:
+
++        for kind in ["road", "multimodal"]:
+
++            rid = f"{origin}_{dest}_{kind}"
+
++            if kind == "road":
+
++                parts = [("road", road_km, road_h, 0, 0)]
+
++                resources = [(f"ROAD_{origin}", 0), (f"DISPATCH_{origin}", 0)]
+
++                if dest == "W2":
+
++                    resources.append(("BORDER_N", 1))
+
++            else:
+
++                dwell = 12 if mode == "rail" else 24
+
++                fee = 12 if mode == "rail" else 10
+
++                parts = [("road", access_km, access_km / 40, 0, 0),
+
++                         ("transfer", 0, dwell, fee, 2),
+
++                         (mode, modal_km, modal_km / (20 if mode == "rail" else 10), 0, 0),
+
++                         ("transfer", 0, dwell, fee, 2),
+
++                         ("road", access_km, access_km / 40, 0, 0)]
+
++                resources = [(f"DISPATCH_{origin}", 0),
+
++                             (f"RAIL_{origin}" if mode == "rail" else "WATER_TERMINAL", 0)]
+
++            route_legs = []
+
++            for idx, (m, km, hours, handling, handling_emissions) in enumerate(parts):
+
++                c, e = rates.get(m, (0, 0))
+
++                row = dict(route_id=rid, leg_index=idx, mode=m, distance_km=km,
+
++                           nominal_hours=round(hours, 3),
+
++                           cost_usd_per_lot=round(5 * (km * c + handling), 3),
+
++                           emissions_kgco2e_per_lot=round(5 * (km * e + handling_emissions), 3))
+
++                route_legs.append(row)
+
++            legs.extend(route_legs)
+
++            hours = sum(r["nominal_hours"] for r in route_legs)
+
++            routes.append(dict(route_id=rid, pair_id=f"{origin}_{dest}", origin_id=origin,
+
++                               destination_id=dest, alternative_type=kind,
+
++                               modes_used="road" if kind == "road" else f"road;{mode};transfer",
+
++                               total_distance_km=sum(r["distance_km"] for r in route_legs),
+
++                               nominal_hours=hours, lead_periods=math.ceil(hours / 24),
+
++                               cost_usd_per_lot=round(sum(r["cost_usd_per_lot"] for r in route_legs), 3),
+
++                               emissions_kgco2e_per_lot=round(sum(r["emissions_kgco2e_per_lot"] for r in route_legs), 3),
+
++                               admissible_for_synthetic_test=True, operationally_authorized=False))
+
++            usage.extend(dict(route_id=rid, resource_id=res, use_offset_periods=off,
+
++                              units_per_lot=5) for res, off in resources)
+
++    tables["route_candidates"], tables["route_legs"], tables["route_resource_usage"] = routes, legs, usage
+
++    tables["departure_options"] = [
+
++        dict(option_id=f"{r['route_id']}_D{d}", route_id=r["route_id"], depart_period=d,
+
++             arrival_period=d + r["lead_periods"], max_lots_total=3)
+
++        for r in routes for d in (range(7) if r["alternative_type"] == "road" else [0, 2, 4])
+
++        if d + r["lead_periods"] <= 7
+
++    ]
+
++    resources = {"DISPATCH_S1": 25, "DISPATCH_S2": 20, "ROAD_S1": 15, "ROAD_S2": 15,
+
++                 "RAIL_S1": 10, "RAIL_S2": 10, "WATER_TERMINAL": 15, "BORDER_N": 20}
+
++    tables["resource_capacity"] = [
+
++        dict(resource_id=res, period=d, capacity_t=cap,
+
++             semantics="booked_one_way_throughput_not_vehicle_inventory")
+
++        for res, cap in resources.items() for d in range(8)
+
++    ]
+
++    tables["scenarios"] = [
+
++        dict(scenario_id=s, carbon_price_usd_per_tco2e=price,
+
++             expected_feasible=feasible, description=desc)
+
++        for s, price, feasible, desc in [
+
++            ("BASE", 0, True, "Minimum monetary cost with hard service constraints"),
+
++            ("GREEN", 500, True, "Carbon price sensitivity; not an external carbon price"),
+
++            ("BORDER_CLOSURE", 0, True, "Known at planning time; border throughput zero on days 2 and 3"),
+
++            ("DEMAND_SURGE", 0, True, "Additional cereal demand at W2 on days 5 to 7"),
+
++            ("NO_ACCESS", 0, False, "All arrivals to W2 disallowed; mandatory infeasibility test"),
+
++        ]
+
++    ]
+
++    tables["scenario_events"] = [
+
++        dict(scenario_id="BORDER_CLOSURE", event_type="set_resource_capacity_t", target_id="BORDER_N",
+
++             commodity_id="", start_period=2, end_period=3, value=0),
+
++        dict(scenario_id="DEMAND_SURGE", event_type="add_demand_t", target_id="W2",
+
++             commodity_id="CEREAL", start_period=5, end_period=7, value=5),
+
++        dict(scenario_id="NO_ACCESS", event_type="disable_destination", target_id="W2",
+
++             commodity_id="", start_period=0, end_period=7, value=1),
+
++    ]
+
++    return tables
+
++
+
++
+
++def scenario_data(tables, sid):
+
++    demands = {(r["node_id"], r["commodity_id"], r["period"]): r["quantity_t"] for r in tables["demand"]}
+
++    caps = {(r["resource_id"], r["period"]): r["capacity_t"] for r in tables["resource_capacity"]}
+
++    blocked = set()
+
++    for event in tables["scenario_events"]:
+
++        if event["scenario_id"] != sid:
+
++            continue
+
++        for day in range(event["start_period"], event["end_period"] + 1):
+
++            if event["event_type"] == "set_resource_capacity_t":
+
++                caps[event["target_id"], day] = event["value"]
+
++            elif event["event_type"] == "add_demand_t":
+
++                key = (event["target_id"], event["commodity_id"], day)
+
++                demands[key] = demands.get(key, 0) + event["value"]
+
++            elif event["event_type"] == "disable_destination":
+
++                blocked.add((event["target_id"], day))
+
++    return demands, caps, blocked
+
++
+
++
+
++def solve(tables, scenario):
+
++    routes = {r["route_id"]: r for r in tables["route_candidates"]}
+
++    options = tables["departure_options"]
+
++    commodities = [r["commodity_id"] for r in tables["commodities"]]
+
++    variables = [(o, c, routes[o["route_id"]]) for o in options for c in commodities]
+
++    n = len(variables)
+
++    demands, caps, blocked = scenario_data(tables, scenario["scenario_id"])
+
++    rows, low, high = [], [], []
+
++
+
++    def constraint(coefficients, lb, ub):
+
++        rows.append(coefficients)
+
++        low.append(lb)
+
++        high.append(ub)
+
++
+
++    for o in options:
+
++        constraint([1 if v[0]["option_id"] == o["option_id"] else 0 for v in variables], 0, o["max_lots_total"])
+
++    for stock in tables["initial_inventory"]:
+
++        node, commodity = stock["node_id"], stock["commodity_id"]
+
++        for day in range(8):
+
++            external = sum(r["quantity_t"] for r in tables["supply_arrivals"]
+
++                           if r["node_id"] == node and r["commodity_id"] == commodity and r["period"] <= day)
+
++            demand = sum(demands.get((node, commodity, t), 0) for t in range(day + 1))
+
++            coeff = [5 * ((int(r["destination_id"] == node and o["arrival_period"] <= day))
+
++                          - int(r["origin_id"] == node and o["depart_period"] <= day)) if c == commodity else 0
+
++                     for o, c, r in variables]
+
++            constraint(coeff, stock["min_end_stock_t"] - stock["quantity_t"] - external + demand, np.inf)
+
++    # Peak inventory: arrivals first, then demand, then dispatch. Shared across commodities.
+
++    for node in tables["nodes"]:
+
++        nid = node["node_id"]
+
++        for day in range(8):
+
++            initial = sum(r["quantity_t"] for r in tables["initial_inventory"] if r["node_id"] == nid)
+
++            external = sum(r["quantity_t"] for r in tables["supply_arrivals"] if r["node_id"] == nid and r["period"] <= day)
+
++            consumed = sum(q for (nd, _, t), q in demands.items() if nd == nid and t < day)
+
++            coeff = [5 * (int(r["destination_id"] == nid and o["arrival_period"] <= day)
+
++                          - int(r["origin_id"] == nid and o["depart_period"] < day)) for o, _, r in variables]
+
++            constraint(coeff, -np.inf, node["storage_capacity_t"] - initial - external + consumed)
+
++    for (res, day), capacity in caps.items():
+
++        coeff = [sum(u["units_per_lot"] for u in tables["route_resource_usage"]
+
++                     if u["route_id"] == r["route_id"] and u["resource_id"] == res
+
++                     and o["depart_period"] + u["use_offset_periods"] == day) for o, _, r in variables]
+
++        constraint(coeff, 0, capacity)
+
++    upper = [0 if (r["destination_id"], o["arrival_period"]) in blocked else o["max_lots_total"] for o, _, r in variables]
+
++    cost = [r["cost_usd_per_lot"] + scenario["carbon_price_usd_per_tco2e"] * r["emissions_kgco2e_per_lot"] / 1000 for _, _, r in variables]
+
++    result = milp(np.array(cost), integrality=np.ones(n), bounds=Bounds(np.zeros(n), np.array(upper)),
+
++                  constraints=LinearConstraint(np.array(rows, dtype=float), np.array(low), np.array(high)),
+
++                  options={"time_limit": 60, "mip_rel_gap": 0.0})
+
++    expected = scenario["expected_feasible"]
+
++    if not expected:
+
++        if result.status != 2:
+
++            raise ValueError(f"Expected proven infeasibility for {scenario['scenario_id']}: {result.message}")
+
++        # Independent infeasibility witness: no W2 arrivals at any modeled time,
+
++        # and its cereal stock cannot cover demand plus the terminal minimum.
+
++        cereal_stock = next(r for r in tables["initial_inventory"]
+
++                            if r["node_id"] == "W2" and r["commodity_id"] == "CEREAL")
+
++        assert all(("W2", t) in blocked for t in range(8))
+
++        assert cereal_stock["quantity_t"] < cereal_stock["min_end_stock_t"] + sum(
+
++            q for (nd, c, _), q in demands.items() if nd == "W2" and c == "CEREAL")
+
++        return [], [], dict(scenario_id=scenario["scenario_id"], status="INFEASIBLE_EXPECTED", independently_validated=True,
+
++                           cost_usd="", emissions_kgco2e="", objective_usd_equivalent="", shipped_t="",
+
++                           milp_gap="", decision_variables=n, violations=0)
+
++    if result.status != 0:
+
++        raise ValueError(f"Solver did not prove optimum: {scenario['scenario_id']}: {result.message}")
+
++    plan = []
+
++    for value, (o, commodity, route) in zip(result.x, variables):
+
++        lots = round(value)
+
++        if abs(value - lots) > 1e-5:
+
++            raise ValueError("Non-integral solution")
+
++        if lots:
+
++            plan.append(dict(scenario_id=scenario["scenario_id"], option_id=o["option_id"], commodity_id=commodity,
+
++                             lot_count=lots, quantity_t=5 * lots,
+
++                             cost_usd=round(lots * route["cost_usd_per_lot"], 3),
+
++                             emissions_kgco2e=round(lots * route["emissions_kgco2e_per_lot"], 3)))
+
++    inventory = validate_plan(tables, scenario["scenario_id"], plan)
+
++    money, emission = sum(r["cost_usd"] for r in plan), sum(r["emissions_kgco2e"] for r in plan)
+
++    return plan, inventory, dict(scenario_id=scenario["scenario_id"], status="OPTIMAL_CLASSICAL_MILP",
+
++                                independently_validated=True, cost_usd=round(money, 3), emissions_kgco2e=round(emission, 3),
+
++                                objective_usd_equivalent=round(money + scenario["carbon_price_usd_per_tco2e"] * emission / 1000, 3),
+
++                                shipped_t=sum(r["quantity_t"] for r in plan), milp_gap=result.mip_gap,
+
++                                decision_variables=n, violations=0)
+
++
+
++
+
++def validate_plan(tables, sid, plan):
+
++    """Independent event replay, not the solver constraint matrix."""
+
++    demand, capacity, blocked = scenario_data(tables, sid)
+
++    options = {o["option_id"]: o for o in tables["departure_options"]}
+
++    routes = {r["route_id"]: r for r in tables["route_candidates"]}
+
++    inventory = {(r["node_id"], r["commodity_id"]): r["quantity_t"] for r in tables["initial_inventory"]}
+
++    minimum = {(r["node_id"], r["commodity_id"]): r["min_end_stock_t"] for r in tables["initial_inventory"]}
+
++    usage, lots_per_option, moves = {}, {}, []
+
++    for p in plan:
+
++        o, r = options[p["option_id"]], routes[options[p["option_id"]]["route_id"]]
+
++        if p["lot_count"] <= 0 or p["lot_count"] != int(p["lot_count"]) or p["quantity_t"] != p["lot_count"] * 5:
+
++            raise ValueError("Invalid lot")
+
++        if (r["destination_id"], o["arrival_period"]) in blocked:
+
++            raise ValueError("Closed destination")
+
++        if (r["origin_id"], p["commodity_id"]) not in inventory:
+
++            raise ValueError("Unknown commodity")
+
++        lots_per_option[p["option_id"]] = lots_per_option.get(p["option_id"], 0) + p["lot_count"]
+
++        if lots_per_option[p["option_id"]] > o["max_lots_total"]:
+
++            raise ValueError("Departure capacity exceeded")
+
++        for u in tables["route_resource_usage"]:
+
++            if u["route_id"] == r["route_id"]:
+
++                key = (u["resource_id"], o["depart_period"] + u["use_offset_periods"])
+
++                usage[key] = usage.get(key, 0) + p["lot_count"] * u["units_per_lot"]
+
++                if key not in capacity or usage[key] > capacity[key]:
+
++                    raise ValueError(f"Capacity violation {key}")
+
++        moves.append((p, o, r))
+
++    records = []
+
++    for day in range(8):
+
++        for a in tables["supply_arrivals"]:
+
++            if a["period"] == day:
+
++                inventory[a["node_id"], a["commodity_id"]] += a["quantity_t"]
+
++        for p, o, r in moves:
+
++            if o["arrival_period"] == day:
+
++                inventory[r["destination_id"], p["commodity_id"]] += p["quantity_t"]
+
++        for node in tables["nodes"]:
+
++            peak = sum(q for (n, _), q in inventory.items() if n == node["node_id"])
+
++            if peak > node["storage_capacity_t"]:
+
++                raise ValueError("Peak storage overflow")
+
++        for key in inventory:
+
++            inventory[key] -= demand.get((key[0], key[1], day), 0)
+
++        for p, o, r in moves:
+
++            if o["depart_period"] == day:
+
++                inventory[r["origin_id"], p["commodity_id"]] -= p["quantity_t"]
+
++        for (node, commodity), q in inventory.items():
+
++            if q < minimum[node, commodity]:
+
++                raise ValueError(f"Service/stock violation {(node, commodity, day)}")
+
++            records.append(dict(scenario_id=sid, node_id=node, commodity_id=commodity, period=day,
+
++                                end_inventory_t=q, min_end_inventory_t=minimum[node, commodity]))
+
++    return records
+
++
+
++
+
++def validate_inputs(tables):
+
++    pk = {"nodes": ["node_id"], "commodities": ["commodity_id"], "initial_inventory": ["node_id", "commodity_id"],
+
++          "supply_arrivals": ["node_id", "commodity_id", "period"], "demand": ["node_id", "commodity_id", "period"],
+
++          "route_candidates": ["route_id"], "route_legs": ["route_id", "leg_index"],
+
++          "route_resource_usage": ["route_id", "resource_id", "use_offset_periods"],
+
++          "departure_options": ["option_id"], "resource_capacity": ["resource_id", "period"],
+
++          "scenarios": ["scenario_id"], "scenario_events": ["scenario_id", "event_type", "target_id", "commodity_id", "start_period"],
+
++          "mode_assumptions": ["mode"]}
+
++    for table, keys in pk.items():
+
++        values = [tuple(r[k] for k in keys) for r in tables[table]]
+
++        if len(values) != len(set(values)):
+
++            raise ValueError(f"Duplicate PK: {table}")
+
++    nodes = {r["node_id"] for r in tables["nodes"]}
+
++    commodities = {r["commodity_id"] for r in tables["commodities"]}
+
++    routes = {r["route_id"]: r for r in tables["route_candidates"]}
+
++    capacity = {(r["resource_id"], r["period"]) for r in tables["resource_capacity"]}
+
++    for table in ["initial_inventory", "supply_arrivals", "demand"]:
+
++        for row in tables[table]:
+
++            assert row["node_id"] in nodes and row["commodity_id"] in commodities
+
++            assert row["quantity_t"] >= 0 and row["quantity_t"] % 5 == 0
+
++    for r in routes.values():
+
++        assert r["origin_id"] in nodes and r["destination_id"] in nodes
+
++        parts = [p for p in tables["route_legs"] if p["route_id"] == r["route_id"]]
+
++        assert [p["leg_index"] for p in parts] == list(range(len(parts)))
+
++        for field in ["cost_usd_per_lot", "emissions_kgco2e_per_lot"]:
+
++            assert abs(sum(p[field] for p in parts) - r[field]) < 1e-6
+
++    for o in tables["departure_options"]:
+
++        r = routes[o["route_id"]]
+
++        assert o["arrival_period"] == o["depart_period"] + r["lead_periods"] <= 7
+
++        for u in tables["route_resource_usage"]:
+
++            if u["route_id"] == o["route_id"]:
+
++                assert (u["resource_id"], o["depart_period"] + u["use_offset_periods"]) in capacity
+
++    return pk
+
++
+
++
+
++def render_bundle():
+
++    tables = make_tables()
+
++    pk = validate_inputs(tables)
+
++    plans, inventories, results = [], [], []
+
++    for scenario in tables["scenarios"]:
+
++        plan, inventory, result = solve(tables, scenario)
+
++        plans.extend(plan)
+
++        inventories.extend(inventory)
+
++        results.append(result)
+
++    tables["reference_plan"] = plans
+
++    tables["reference_inventory"] = inventories
+
++    tables["validation_results"] = results
+
++    descriptions = {
+
++        "nodes": "Fictional nodes; shared physical storage capacity across commodities.",
+
++        "commodities": "Non-substitutable goods; 5 t per integer lot; no expiry/cold chain.",
+
++        "initial_inventory": "Inventory immediately before day 0 events; hard end-of-day minimum every day.",
+
++        "supply_arrivals": "Exogenous receipts at beginning of period, before dispatch.",
+
++        "demand": "Daily consumption; zero demand explicitly retained; all demand must be served.",
+
++        "mode_assumptions": "Invented rates/factors, NOT transport quotations or certified carbon factors.",
+
++        "route_candidates": "Invented complete OD alternatives; operationally_authorized=False always.",
+
++        "route_legs": "Ordered legs incl. handling time/cost/emissions exactly once on each transfer.",
+
++        "route_resource_usage": "Throughput reservation at departure plus offset, in tonnes per lot.",
+
++        "departure_options": "Route calendar; max_lots_total is shared across commodities, not per commodity.",
+
++        "resource_capacity": "Booked one-way throughput; not a closed fleet / truck circulation model.",
+
++        "scenarios": "Independent known-at-plan-time cases, not stochastic recourse or surprise replanning.",
+
++        "scenario_events": "Overrides relative to base, inclusive period intervals; scenarios do not compose.",
+
++        "reference_plan": "Classical MILP optimum per scenario, nonzero integer lot allocations only.",
+
++        "reference_inventory": "Independent event replay; t=0..7 end-of-period balances.",
+
++        "validation_results": "MILP proof status and independent validation. Empty metrics for infeasible case.",
+
++    }
+
++    tables["data_dictionary"] = [dict(table_name=name, column_name=col,
+
++                                      example_type=type(rows[0][col]).__name__,
+
++                                      primary_key=col in pk.get(name, []),
+
++                                      description=descriptions[name])
+
++                                  for name, rows in tables.items() for col in rows[0]]
+
++    tables["provenance"] = [dict(scope="all_numeric_operational_inputs", classification="synthetic",
+
++                                detail="No actual OD, warehouse identity, GPS, inventory, demand or tariff copied."),
+
++                            dict(scope="design_inspiration", classification="DOTS_schema_and_aggregate_patterns",
+
++                                 detail="Multimodal alternatives, ordered legs, dwell, multiple origins and time-cost tradeoffs."),
+
++                            dict(scope="model_version", classification="version", detail=VERSION)]
+
++    files = {}
+
++    for name, rows in tables.items():
+
++        stream = io.StringIO(newline="")
+
++        writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
+
++        writer.writeheader()
+
++        writer.writerows(rows)
+
++        files[f"{name}.csv"] = stream.getvalue().encode("utf-8")
+
++    files["README.md"] = README.encode("utf-8")
+
++    manifest = dict(version=VERSION, synthetic=True, source_data_copied=False,
+
++                    csv_tables={name: len(rows) for name, rows in tables.items()},
+
++                    sha256={name: hashlib.sha256(data).hexdigest() for name, data in files.items()})
+
++    files["manifest.json"] = json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8")
+
++    buf = io.BytesIO()
+
++    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+
++        for name, data in files.items():
+
++            info = zipfile.ZipInfo(name, date_time=(2026, 11, 27, 0, 0, 0))
+
++            info.compress_type = zipfile.ZIP_DEFLATED
+
++            archive.writestr(info, data)
+
++    files["dots_replenishment_pilot_v1.zip"] = buf.getvalue()
+
++    return files, results
+
++
+
++
+
++README = """# DOTS replenishment pilot — synthetic CSV pack v1.0.0
+
++
+
++NOT AN OPERATIONAL PLAN. All stock, demand, capacities, nodes, routes, distances,
+
++prices and emissions factors are invented. No real facility coordinates, GPS or
+
++source rows are included. Inspired by DOTS multimodal schema and aggregate patterns;
+
++no calibration or validation of actual corridors, quotations or carbon factors.
+
++
+
++## Scope
+
++2 supply hubs, 3 warehouses, 2 non-substitutable commodities, 7 consumption days,
+
++12 route alternatives, 5 independent scenarios; 5 t integer lots. Cross-commodity
+
++shared storage, departure and resource capacities; road/rail/inland waterway legs,
+
++handling, calendars, multi-period lead times, exogenous supply replenishment.
+
++No sea routes: their longer observed times would be poorly covered by this horizon.
+
++No multi-stop routing, vehicle returns, shelf life, procurement, or actual dispatch.
+
++
+
++## Read order
+
++nodes, commodities, initial_inventory, supply_arrivals, demand, mode_assumptions,
+
++route_candidates, route_legs, route_resource_usage, departure_options,
+
++resource_capacity, scenarios, scenario_events. Then reference_plan,
+
++reference_inventory, validation_results, data_dictionary and provenance.
+
++UTF-8 comma-separated CSV, dot decimal, boolean True/False. Blank infeasible metrics
+
++mean not applicable, never zero. All quantity/capacity units are tonnes except
+
++lot counts. Cost is USD per 5 t lot; emissions kgCO2e per 5 t lot.
+
++
+
++## Time and inventory contract (IMPORTANT)
+
++Periods t=0..7; demand only 1..7. Day 0 is a pre-demand dispatch opportunity.
+
++At each t: receive external and transport arrivals -> check peak shared storage ->
+
++consume demand -> dispatch -> check each commodity's minimum closing stock.
+
++Initial stock is before day 0; no pre-horizon transit. lead_periods = ceil(nominal
+
++hours / 24), arrival = departure + lead. Transfers already included in route time,
+
++cost and emissions. Never add them again. Calendars are departure periods;
+
++max_lots_total is shared across goods. Resource usage occurs at departure+offset.
+
++No vehicle conservation: ROAD capacities are booked one-way lane throughput.
+
++All demand and safety stock are hard constraints, including day 7. End targets
+
++beyond day 7, holding costs and in-transit holding costs are not modeled.
+
++
+
++## Scenarios and objective
+
++Each scenario starts from the same initial state. BASE minimizes money. GREEN uses
+
++500 USD/tCO2e (a synthetic sensitivity, not a recommended price). BORDER_CLOSURE
+
++sets BORDER_N capacity to zero at use times 2..3; DEMAND_SURGE adds 5 t/day cereal
+
++at W2 on days 5..7; NO_ACCESS blocks all arrivals to W2 and MUST be infeasible.
+
++Events are known before optimization: this is NOT a test of unannounced closure
+
++or recourse for already-dispatched shipments.
+
++Minimize sum(lots * (cost_usd_per_lot + carbon_price * kgCO2e_per_lot / 1000)).
+
++Hard constraints: cumulative stock balances/minima, peak shared storage, source
+
++availability, shared departure capacity and resource throughput, calendars/closures.
+
++Operationally_authorized=False for every synthetic route: not for live dispatch.
+
++
+
++## Classical reference and verification
+
++reference_plan contains classical SciPy/HiGHS MILP optima, not quantum results.
+
++Integer lots 0..3 per option/commodity; max 3 total across commodities per departure.
+
++After solving, an independent chronological replay verifies peak storage, minimum
+
++stocks, commodity identity, departure capacities and resource usage. Builds fail
+
++unless every expected-feasible scenario is proven optimal and the negative test
+
++is proven infeasible. Solver timing/performance is not a production benchmark.
+
++Plans can differ under ties; compare feasibility and objective, not exact row order.
+
++No practical savings claim: BASE is optimized cost, not the observed WFP process.
+
++A real baseline requires an approved historical/manual plan on the same inputs.
+
++
+
++## QUBO follow-on, not implemented
+
++Encode integer lots and bounded inventory/slack as bits; penalize the same constraints.
+
++Use the classical optimum and independent replay as ground truth. Evaluate penalty
+
++scaling, logical bit count, embedding, feasibility and total solve cost. This pack
+
++contains no Q matrix, no annealing run and no claim of quantum advantage.
+
++
+
++## Files / reproducibility
+
++manifest.json lists row counts and SHA-256 checksums. ZIP contains the same CSVs,
+
++README and manifest as the loose files. Generator and solver live in the branch's
+
++myproject/replenishment_pilot.py. scipy/numpy are existing repository dependencies.
+
++To reproduce locally: python -m myproject.replenishment_pilot /tmp/pilot-csv
+
++Use source code at the committed branch revision; no external data access required.
+
++"""
+
++
+
++
+
++if __name__ == "__main__":
+
++    import sys
+
++    output_dir = Path(sys.argv[1])
+
++    output_dir.mkdir(parents=True, exist_ok=True)
+
++    contents, summary = render_bundle()
+
++    for filename, content in contents.items():
+
++        (output_dir / filename).write_bytes(content)
+
++    print(json.dumps(summary, indent=2))
+
++    print(f"Wrote {len(contents)} files to {output_dir}")
+
+diff --git a/transforms-python/src/myproject/datasets/replenishment_pilot_bundle.py b/transforms-python/src/myproject/datasets/replenishment_pilot_bundle.py
+
+new file mode 100644
+
+--- /dev/null
+
++++ b/transforms-python/src/myproject/datasets/replenishment_pilot_bundle.py
+
+@@ -0,0 +1,14 @@
+
++"""Isolated synthetic pilot artifact; no production inputs or graph rebuild."""
+
++from transforms.api import Output, transform
+
++from myproject.replenishment_pilot import render_bundle
+
++
+
++
+
++@transform.using(
+
++    output=Output('ri.foundry.main.dataset.5a2bc9ca-d1d7-4155-a8c9-10dc7f371179'),
+
++)
+
++def compute(output):
+
++    files, _ = render_bundle()
+
++    fs = output.filesystem()
+
++    for name, data in files.items():
+
++        with fs.open(name, 'wb') as handle:
+
++            handle.write(data)
+
+diff --git a/transforms-python/src/test/test_replenishment_pilot.py b/transforms-python/src/test/test_replenishment_pilot.py
+
+new file mode 100644
+
+--- /dev/null
+
++++ b/transforms-python/src/test/test_replenishment_pilot.py
+
+@@ -0,0 +1,55 @@
+
++import csv
+
++import hashlib
+
++import io
+
++import json
+
++import zipfile
+
++
+
++import pytest
+
++from myproject.replenishment_pilot import make_tables, render_bundle, validate_inputs, validate_plan
+
++
+
++
+
++def test_bundle_reference_and_checksums():
+
++    files, results = render_bundle()
+
++    assert len(results) == 5
+
++    outcomes = {r['scenario_id']: r for r in results}
+
++    assert outcomes['NO_ACCESS']['status'] == 'INFEASIBLE_EXPECTED'
+
++    assert all(r['independently_validated'] and r['violations'] == 0 for r in results)
+
++    assert outcomes['GREEN']['emissions_kgco2e'] < outcomes['BASE']['emissions_kgco2e']
+
++    assert outcomes['GREEN']['cost_usd'] >= outcomes['BASE']['cost_usd']
+
++    assert outcomes['DEMAND_SURGE']['shipped_t'] == outcomes['BASE']['shipped_t'] + 15
+
++    manifest = json.loads(files['manifest.json'])
+
++    for name, digest in manifest['sha256'].items():
+
++        assert hashlib.sha256(files[name]).hexdigest() == digest
+
++    for name, count in manifest['csv_tables'].items():
+
++        rows = list(csv.DictReader(io.StringIO(files[name + '.csv'].decode('utf-8'))))
+
++        assert len(rows) == count
+
++    with zipfile.ZipFile(io.BytesIO(files['dots_replenishment_pilot_v1.zip'])) as archive:
+
++        for name in archive.namelist():
+
++            assert archive.read(name) == files[name]
+
++
+
++
+
++def test_keys_and_synthetic_status():
+
++    tables = make_tables()
+
++    validate_inputs(tables)
+
++    assert len(tables['route_candidates']) == 12
+
++    assert all(not r['operationally_authorized'] for r in tables['route_candidates'])
+
++    assert len(tables['departure_options']) == 51
+
++
+
++
+
++def test_duplicate_primary_key_rejected():
+
++    tables = make_tables()
+
++    tables['nodes'].append(dict(tables['nodes'][0]))
+
++    with pytest.raises(ValueError, match='Duplicate PK'):
+
++        validate_inputs(tables)
+
++
+
++
+
++def test_empty_plan_fails_service():
+
++    with pytest.raises(ValueError, match='Service/stock'):
+
++        validate_plan(make_tables(), 'BASE', [])
+
++
+
++
+
++def test_overloaded_departure_rejected():
+
++    tables = make_tables()
+
++    with pytest.raises(ValueError, match='Departure capacity'):
+
++        validate_plan(tables, 'BASE', [dict(option_id=tables['departure_options'][0]['option_id'],
+
++                      commodity_id='CEREAL', lot_count=4, quantity_t=20)])
+
+ 
