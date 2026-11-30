@@ -1,0 +1,4 @@
+scenario_id,event_type,target_id,commodity_id,start_period,end_period,value
+BORDER_CLOSURE,set_resource_capacity_t,BORDER_N,,2,3,0
+DEMAND_SURGE,add_demand_t,W2,CEREAL,5,7,5
+NO_ACCESS,disable_destination,W2,,0,7,1

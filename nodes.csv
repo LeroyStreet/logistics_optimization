@@ -1,0 +1,6 @@
+node_id,node_type,label,storage_capacity_t,geography_status
+S1,supply_hub,Synthetic eastern hub,150,fictional_eastern_africa_archetype
+S2,supply_hub,Synthetic southern hub,150,fictional_eastern_africa_archetype
+W1,warehouse,Synthetic inland warehouse,45,fictional_eastern_africa_archetype
+W2,warehouse,Synthetic border-dependent warehouse,35,fictional_eastern_africa_archetype
+W3,warehouse,Synthetic lake-region warehouse,35,fictional_eastern_africa_archetype

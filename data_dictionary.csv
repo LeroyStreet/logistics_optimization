@@ -1,0 +1,95 @@
+table_name,column_name,example_type,primary_key,description
+nodes,node_id,str,True,Fictional nodes; shared physical storage capacity across commodities.
+nodes,node_type,str,False,Fictional nodes; shared physical storage capacity across commodities.
+nodes,label,str,False,Fictional nodes; shared physical storage capacity across commodities.
+nodes,storage_capacity_t,int,False,Fictional nodes; shared physical storage capacity across commodities.
+nodes,geography_status,str,False,Fictional nodes; shared physical storage capacity across commodities.
+commodities,commodity_id,str,True,Non-substitutable goods; 5 t per integer lot; no expiry/cold chain.
+commodities,lot_size_t,int,False,Non-substitutable goods; 5 t per integer lot; no expiry/cold chain.
+commodities,substitutable,bool,False,Non-substitutable goods; 5 t per integer lot; no expiry/cold chain.
+commodities,temperature_control,bool,False,Non-substitutable goods; 5 t per integer lot; no expiry/cold chain.
+initial_inventory,node_id,str,True,Inventory immediately before day 0 events; hard end-of-day minimum every day.
+initial_inventory,commodity_id,str,True,Inventory immediately before day 0 events; hard end-of-day minimum every day.
+initial_inventory,quantity_t,int,False,Inventory immediately before day 0 events; hard end-of-day minimum every day.
+initial_inventory,min_end_stock_t,int,False,Inventory immediately before day 0 events; hard end-of-day minimum every day.
+supply_arrivals,node_id,str,True,"Exogenous receipts at beginning of period, before dispatch."
+supply_arrivals,commodity_id,str,True,"Exogenous receipts at beginning of period, before dispatch."
+supply_arrivals,period,int,True,"Exogenous receipts at beginning of period, before dispatch."
+supply_arrivals,quantity_t,int,False,"Exogenous receipts at beginning of period, before dispatch."
+demand,node_id,str,True,Daily consumption; zero demand explicitly retained; all demand must be served.
+demand,commodity_id,str,True,Daily consumption; zero demand explicitly retained; all demand must be served.
+demand,period,int,True,Daily consumption; zero demand explicitly retained; all demand must be served.
+demand,quantity_t,int,False,Daily consumption; zero demand explicitly retained; all demand must be served.
+mode_assumptions,mode,str,True,"Invented rates/factors, NOT transport quotations or certified carbon factors."
+mode_assumptions,variable_usd_per_t_km,float,False,"Invented rates/factors, NOT transport quotations or certified carbon factors."
+mode_assumptions,kgco2e_per_t_km,float,False,"Invented rates/factors, NOT transport quotations or certified carbon factors."
+mode_assumptions,transfer_usd_per_t,int,False,"Invented rates/factors, NOT transport quotations or certified carbon factors."
+mode_assumptions,transfer_kgco2e_per_t,int,False,"Invented rates/factors, NOT transport quotations or certified carbon factors."
+mode_assumptions,factor_status,str,False,"Invented rates/factors, NOT transport quotations or certified carbon factors."
+route_candidates,route_id,str,True,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,pair_id,str,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,origin_id,str,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,destination_id,str,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,alternative_type,str,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,modes_used,str,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,total_distance_km,int,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,nominal_hours,int,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,lead_periods,int,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,cost_usd_per_lot,float,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,emissions_kgco2e_per_lot,float,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,admissible_for_synthetic_test,bool,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_candidates,operationally_authorized,bool,False,Invented complete OD alternatives; operationally_authorized=False always.
+route_legs,route_id,str,True,Ordered legs incl. handling time/cost/emissions exactly once on each transfer.
+route_legs,leg_index,int,True,Ordered legs incl. handling time/cost/emissions exactly once on each transfer.
+route_legs,mode,str,False,Ordered legs incl. handling time/cost/emissions exactly once on each transfer.
+route_legs,distance_km,int,False,Ordered legs incl. handling time/cost/emissions exactly once on each transfer.
+route_legs,nominal_hours,int,False,Ordered legs incl. handling time/cost/emissions exactly once on each transfer.
+route_legs,cost_usd_per_lot,float,False,Ordered legs incl. handling time/cost/emissions exactly once on each transfer.
+route_legs,emissions_kgco2e_per_lot,float,False,Ordered legs incl. handling time/cost/emissions exactly once on each transfer.
+route_resource_usage,route_id,str,True,"Throughput reservation at departure plus offset, in tonnes per lot."
+route_resource_usage,resource_id,str,True,"Throughput reservation at departure plus offset, in tonnes per lot."
+route_resource_usage,use_offset_periods,int,True,"Throughput reservation at departure plus offset, in tonnes per lot."
+route_resource_usage,units_per_lot,int,False,"Throughput reservation at departure plus offset, in tonnes per lot."
+departure_options,option_id,str,True,"Route calendar; max_lots_total is shared across commodities, not per commodity."
+departure_options,route_id,str,False,"Route calendar; max_lots_total is shared across commodities, not per commodity."
+departure_options,depart_period,int,False,"Route calendar; max_lots_total is shared across commodities, not per commodity."
+departure_options,arrival_period,int,False,"Route calendar; max_lots_total is shared across commodities, not per commodity."
+departure_options,max_lots_total,int,False,"Route calendar; max_lots_total is shared across commodities, not per commodity."
+resource_capacity,resource_id,str,True,Booked one-way throughput; not a closed fleet / truck circulation model.
+resource_capacity,period,int,True,Booked one-way throughput; not a closed fleet / truck circulation model.
+resource_capacity,capacity_t,int,False,Booked one-way throughput; not a closed fleet / truck circulation model.
+resource_capacity,semantics,str,False,Booked one-way throughput; not a closed fleet / truck circulation model.
+scenarios,scenario_id,str,True,"Independent known-at-plan-time cases, not stochastic recourse or surprise replanning."
+scenarios,carbon_price_usd_per_tco2e,int,False,"Independent known-at-plan-time cases, not stochastic recourse or surprise replanning."
+scenarios,expected_feasible,bool,False,"Independent known-at-plan-time cases, not stochastic recourse or surprise replanning."
+scenarios,description,str,False,"Independent known-at-plan-time cases, not stochastic recourse or surprise replanning."
+scenario_events,scenario_id,str,True,"Overrides relative to base, inclusive period intervals; scenarios do not compose."
+scenario_events,event_type,str,True,"Overrides relative to base, inclusive period intervals; scenarios do not compose."
+scenario_events,target_id,str,True,"Overrides relative to base, inclusive period intervals; scenarios do not compose."
+scenario_events,commodity_id,str,True,"Overrides relative to base, inclusive period intervals; scenarios do not compose."
+scenario_events,start_period,int,True,"Overrides relative to base, inclusive period intervals; scenarios do not compose."
+scenario_events,end_period,int,False,"Overrides relative to base, inclusive period intervals; scenarios do not compose."
+scenario_events,value,int,False,"Overrides relative to base, inclusive period intervals; scenarios do not compose."
+reference_plan,scenario_id,str,False,"Classical MILP optimum per scenario, nonzero integer lot allocations only."
+reference_plan,option_id,str,False,"Classical MILP optimum per scenario, nonzero integer lot allocations only."
+reference_plan,commodity_id,str,False,"Classical MILP optimum per scenario, nonzero integer lot allocations only."
+reference_plan,lot_count,int,False,"Classical MILP optimum per scenario, nonzero integer lot allocations only."
+reference_plan,quantity_t,int,False,"Classical MILP optimum per scenario, nonzero integer lot allocations only."
+reference_plan,cost_usd,float,False,"Classical MILP optimum per scenario, nonzero integer lot allocations only."
+reference_plan,emissions_kgco2e,float,False,"Classical MILP optimum per scenario, nonzero integer lot allocations only."
+reference_inventory,scenario_id,str,False,Independent event replay; t=0..7 end-of-period balances.
+reference_inventory,node_id,str,False,Independent event replay; t=0..7 end-of-period balances.
+reference_inventory,commodity_id,str,False,Independent event replay; t=0..7 end-of-period balances.
+reference_inventory,period,int,False,Independent event replay; t=0..7 end-of-period balances.
+reference_inventory,end_inventory_t,int,False,Independent event replay; t=0..7 end-of-period balances.
+reference_inventory,min_end_inventory_t,int,False,Independent event replay; t=0..7 end-of-period balances.
+validation_results,scenario_id,str,False,MILP proof status and independent validation. Empty metrics for infeasible case.
+validation_results,status,str,False,MILP proof status and independent validation. Empty metrics for infeasible case.
+validation_results,independently_validated,bool,False,MILP proof status and independent validation. Empty metrics for infeasible case.
+validation_results,cost_usd,float,False,MILP proof status and independent validation. Empty metrics for infeasible case.
+validation_results,emissions_kgco2e,float,False,MILP proof status and independent validation. Empty metrics for infeasible case.
+validation_results,objective_usd_equivalent,float,False,MILP proof status and independent validation. Empty metrics for infeasible case.
+validation_results,shipped_t,int,False,MILP proof status and independent validation. Empty metrics for infeasible case.
+validation_results,milp_gap,float,False,MILP proof status and independent validation. Empty metrics for infeasible case.
+validation_results,decision_variables,int,False,MILP proof status and independent validation. Empty metrics for infeasible case.
+validation_results,violations,int,False,MILP proof status and independent validation. Empty metrics for infeasible case.

@@ -1,0 +1,13 @@
+route_id,pair_id,origin_id,destination_id,alternative_type,modes_used,total_distance_km,nominal_hours,lead_periods,cost_usd_per_lot,emissions_kgco2e_per_lot,admissible_for_synthetic_test,operationally_authorized
+S1_W1_road,S1_W1,S1,W1,road,road,600,18,1,360.0,270.0,True,False
+S1_W1_multimodal,S1_W1,S1,W1,multimodal,road;rail;transfer,760,58.0,3,321.0,167.0,True,False
+S1_W2_road,S1_W2,S1,W2,road,road,1100,34,2,660.0,495.0,True,False
+S1_W2_multimodal,S1_W2,S1,W2,multimodal,road;inland_waterway;transfer,600,93.0,4,300.0,170.0,True,False
+S1_W3_road,S1_W3,S1,W3,road,road,950,28,2,570.0,427.5,True,False
+S1_W3_multimodal,S1_W3,S1,W3,multimodal,road;rail;transfer,1030,71.0,3,376.75,207.25,True,False
+S2_W1_road,S2_W1,S2,W1,road,road,900,26,2,540.0,405.0,True,False
+S2_W1_multimodal,S2_W1,S2,W1,multimodal,road;rail;transfer,1060,73.0,4,373.5,204.5,True,False
+S2_W2_road,S2_W2,S2,W2,road,road,1400,40,2,840.0,630.0,True,False
+S2_W2_multimodal,S2_W2,S2,W2,multimodal,road;inland_waterway;transfer,940,124.0,6,384.0,233.0,True,False
+S2_W3_road,S2_W3,S2,W3,road,road,700,22,1,420.0,315.0,True,False
+S2_W3_multimodal,S2_W3,S2,W3,multimodal,road;inland_waterway;transfer,520,91.0,4,252.0,134.0,True,False

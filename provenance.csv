@@ -1,0 +1,4 @@
+scope,classification,detail
+all_numeric_operational_inputs,synthetic,"No actual OD, warehouse identity, GPS, inventory, demand or tariff copied."
+design_inspiration,DOTS_schema_and_aggregate_patterns,"Multimodal alternatives, ordered legs, dwell, multiple origins and time-cost tradeoffs."
+model_version,version,1.0.0

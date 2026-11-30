@@ -1,0 +1,3 @@
+commodity_id,lot_size_t,substitutable,temperature_control
+CEREAL,5,False,False
+PULSES,5,False,False

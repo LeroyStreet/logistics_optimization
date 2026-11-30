@@ -1,0 +1,4 @@
+mode,variable_usd_per_t_km,kgco2e_per_t_km,transfer_usd_per_t,transfer_kgco2e_per_t,factor_status
+road,0.12,0.09,0,0,synthetic_not_validated_not_for_carbon_reporting
+rail,0.035,0.025,12,2,synthetic_not_validated_not_for_carbon_reporting
+inland_waterway,0.04,0.03,10,2,synthetic_not_validated_not_for_carbon_reporting

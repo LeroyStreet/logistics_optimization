@@ -1,0 +1,6 @@
+scenario_id,carbon_price_usd_per_tco2e,expected_feasible,description
+BASE,0,True,Minimum monetary cost with hard service constraints
+GREEN,500,True,Carbon price sensitivity; not an external carbon price
+BORDER_CLOSURE,0,True,Known at planning time; border throughput zero on days 2 and 3
+DEMAND_SURGE,0,True,Additional cereal demand at W2 on days 5 to 7
+NO_ACCESS,0,False,All arrivals to W2 disallowed; mandatory infeasibility test
